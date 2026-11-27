@@ -3,7 +3,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: mydb
     ports:
       # Только с самой машины — наружу базе торчать не нужно.
@@ -39,8 +39,8 @@ services:
     environment:
       # Внутри docker-сети сервисы обращаются друг к другу по имени сервиса,
       # а не по localhost/хост-портам из .env (те нужны для локального запуска через venv).
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/mydb
-      DATABASE_URL_SQLALCHEMY: postgresql+asyncpg://postgres:postgres@postgres:5432/mydb
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/mydb
+      DATABASE_URL_SQLALCHEMY: postgresql+asyncpg://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/mydb
       REDIS_URL: redis://redis:6379/0
       BOT_SERVICE_URL: http://bot:8100
     depends_on:

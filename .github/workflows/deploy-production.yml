@@ -1,0 +1,86 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production:
+        description: Confirm deployment to the live Beget VPS
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ github.ref == 'refs/heads/main' && inputs.confirm_production }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+
+      - name: Ensure rsync is installed on VPS
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$PROD_USER@$PROD_HOST" \
+            'command -v rsync >/dev/null 2>&1 || { apt-get update && apt-get install -y rsync; }'
+
+      - name: Sync source to VPS
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set -euo pipefail
+          test -n "$PROD_HOST"
+          test -n "$PROD_USER"
+          rsync -az --delete \
+            -e 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' \
+            --exclude='/.env' \
+            --exclude='/backend/.env' \
+            --exclude='/bot/.env' \
+            --exclude='/restore/' \
+            --exclude='/.git/' \
+            ./ "$PROD_USER@$PROD_HOST:/opt/warehouse-api/"
+
+      - name: Build, restart, and check production
+        env:
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          PROD_USER: ${{ secrets.PROD_USER }}
+        run: |
+          set -euo pipefail
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$PROD_USER@$PROD_HOST" 'bash -se' <<'REMOTE'
+          set -euo pipefail
+          cd /opt/warehouse-api
+          chmod +x deploy/*.sh
+          ./deploy/backup-db.sh
+          for service in backend bot admin frontend; do
+            docker compose -f docker-compose.yml -f docker-compose.prod.yml build "$service"
+          done
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate backend bot admin frontend nginx
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
+          curl -fsS https://api.xn--b1aecmb1aipeqei9dub.xn--p1ai/api/v1/health
+          REMOTE
