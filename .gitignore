@@ -1,2 +1,10 @@
 # Deployment-specific docker-compose variables (PUBLIC_HOST etc.) — differs per environment.
 .env
+
+# Local caches and deploy/restore archives
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+/.local-backups/
+/warehouse-api-prod-transfer.tar.gz
