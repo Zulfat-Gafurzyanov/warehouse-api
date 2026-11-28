@@ -82,5 +82,13 @@ jobs:
           done
           docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --force-recreate backend bot admin frontend nginx
           docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
-          curl -fsS https://api.xn--b1aecmb1aipeqei9dub.xn--p1ai/api/v1/health
+          for attempt in {1..12}; do
+            if curl -fsS https://api.xn--b1aecmb1aipeqei9dub.xn--p1ai/api/v1/health; then
+              exit 0
+            fi
+            echo "Health check attempt $attempt failed; retrying in 5 seconds..."
+            sleep 5
+          done
+          echo "Production API did not become healthy in 60 seconds."
+          exit 1
           REMOTE
