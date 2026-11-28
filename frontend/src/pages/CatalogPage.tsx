@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { api, ApiError } from "../api/client";
 import type { Category, ProductListItem, SortOption } from "../api/types";
 import { CategorySidebar } from "../components/CategorySidebar";
@@ -8,18 +8,100 @@ import { useCart } from "../context/CartContext";
 import { useToast } from "../context/ToastContext";
 import "./CatalogPage.css";
 
+const CATALOG_VIEW_STORAGE_KEY = "catalog-view-state";
+
+interface CatalogViewState {
+  selectedCategory: number | null;
+  sort: SortOption;
+  search: string;
+  hideOutOfStock: boolean;
+  scrollY: number;
+}
+
+function readCatalogViewState(): CatalogViewState | null {
+  try {
+    const value = window.sessionStorage.getItem(CATALOG_VIEW_STORAGE_KEY);
+    if (!value) return null;
+
+    const state: Partial<CatalogViewState> = JSON.parse(value);
+    const validSort: SortOption[] = ["default", "price_asc", "price_desc", "new"];
+
+    return {
+      selectedCategory:
+        state.selectedCategory === null ||
+        (typeof state.selectedCategory === "number" && Number.isInteger(state.selectedCategory))
+          ? state.selectedCategory
+          : null,
+      sort: validSort.includes(state.sort as SortOption) ? (state.sort as SortOption) : "default",
+      search: typeof state.search === "string" ? state.search : "",
+      hideOutOfStock: state.hideOutOfStock === true,
+      scrollY: typeof state.scrollY === "number" && Number.isFinite(state.scrollY)
+        ? Math.max(0, state.scrollY)
+        : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCatalogViewState(state: CatalogViewState) {
+  try {
+    window.sessionStorage.setItem(CATALOG_VIEW_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // The catalog should keep working when browser storage is unavailable.
+  }
+}
+
 export function CatalogPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<ProductListItem[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<number | null>(null);
-  const [sort, setSort] = useState<SortOption>("default");
-  const [search, setSearch] = useState("");
-  const [hideOutOfStock, setHideOutOfStock] = useState(false);
+  const [initialViewState] = useState(readCatalogViewState);
+  const [selectedCategory, setSelectedCategory] = useState<number | null>(
+    () => initialViewState?.selectedCategory ?? null,
+  );
+  const [sort, setSort] = useState<SortOption>(() => initialViewState?.sort ?? "default");
+  const [search, setSearch] = useState(() => initialViewState?.search ?? "");
+  const [hideOutOfStock, setHideOutOfStock] = useState(
+    () => initialViewState?.hideOutOfStock ?? false,
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const { addItem } = useCart();
   const { show } = useToast();
+
+  useEffect(() => {
+    const savedView = readCatalogViewState();
+    saveCatalogViewState({
+      selectedCategory,
+      sort,
+      search,
+      hideOutOfStock,
+      scrollY: savedView?.scrollY ?? 0,
+    });
+  }, [selectedCategory, sort, search, hideOutOfStock]);
+
+  useEffect(() => {
+    function saveScrollPosition() {
+      const savedView = readCatalogViewState();
+      saveCatalogViewState({
+        selectedCategory: savedView?.selectedCategory ?? null,
+        sort: savedView?.sort ?? "default",
+        search: savedView?.search ?? "",
+        hideOutOfStock: savedView?.hideOutOfStock ?? false,
+        scrollY: window.scrollY,
+      });
+    }
+
+    window.addEventListener("scroll", saveScrollPosition, { passive: true });
+    return () => window.removeEventListener("scroll", saveScrollPosition);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (isLoading) return;
+    const savedScrollY = readCatalogViewState()?.scrollY ?? 0;
+    window.scrollTo(0, savedScrollY);
+  }, [isLoading]);
 
   useEffect(() => {
     api
